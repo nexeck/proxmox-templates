@@ -49,9 +49,9 @@ runs:
           ssh-keygen -t ed25519 -N "" -f /tmp/test_host_key -q
           sshd -t -h /tmp/test_host_key
           sshd_eff=$(sshd -T -h /tmp/test_host_key)
-          echo "$sshd_eff" | grep -q "^permitrootlogin prohibit-password$"
-          echo "$sshd_eff" | grep -q "^passwordauthentication no$"
-          echo "$sshd_eff" | grep -q "^kbdinteractiveauthentication no$"
+          echo "$sshd_eff" | grep -iq "^permitrootlogin prohibit-password$"
+          echo "$sshd_eff" | grep -iq "^passwordauthentication no$"
+          echo "$sshd_eff" | grep -iq "^kbdinteractiveauthentication no$"
         '
 
     - name: Export and pack LXC rootfs tarball

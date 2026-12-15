@@ -1,4 +1,4 @@
-FROM docker.io/library/alpine:3.24
+FROM docker.io/library/alpine:3.25
 
 # Base packages matching Proxmox's official Alpine template + SSH & Ansible prerequisites
 RUN apk add --no-cache \

@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "alpine/**"
+      - ".github/actions/build-alpine-lxc/**"
       - ".github/workflows/release.yaml"
   schedule:
     - cron: "0 4 1 * *"
@@ -25,76 +26,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Ensure zstd is installed
-        run: |
-          if ! command -v zstd >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y zstd
-          fi
-
-      - name: Extract Alpine version
-        id: meta
-        run: |
-          ALPINE_VERSION=$(sed -n 's|^FROM .*alpine:\([0-9.]*\).*|\1|p' alpine/Dockerfile | head -n1)
-          if [ -z "${ALPINE_VERSION}" ]; then
-            echo "Failed to extract Alpine version from alpine/Dockerfile" >&2
-            exit 1
-          fi
-          echo "alpine_version=${ALPINE_VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "archive=alpine-${ALPINE_VERSION}-base_amd64.tar.zst" >> "${GITHUB_OUTPUT}"
-
-      - name: Build Alpine LXC image
-        run: docker build --platform linux/amd64 -t alpine-lxc alpine
-
-      - name: Validate image configuration
-        run: |
-          docker run --rm alpine-lxc sh -eu -c '
-            grep -q "^root:\*:" /etc/shadow
-            grep -q "^rc_sys=\"lxc\"" /etc/rc.conf
-            rc-update show default | grep -q sshd
-            python3 --version
-            ip -V
-            test -z "$(ls -A /etc/ssh/ssh_host_* 2>/dev/null || true)"
-            ssh-keygen -t ed25519 -N "" -f /tmp/test_host_key -q
-            sshd -t -h /tmp/test_host_key
-            sshd_eff=$(sshd -T -h /tmp/test_host_key)
-            echo "$sshd_eff" | grep -q "^permitrootlogin prohibit-password$"
-            echo "$sshd_eff" | grep -q "^passwordauthentication no$"
-            echo "$sshd_eff" | grep -q "^kbdinteractiveauthentication no$"
-          '
-
-      - name: Export and pack LXC rootfs tarball
-        run: |
-          ARCHIVE="${{ steps.meta.outputs.archive }}"
-          cid=$(docker create --platform linux/amd64 alpine-lxc)
-          docker export "$cid" -o rootfs.tar
-          docker rm "$cid"
-
-          sudo mkdir -p rootfs
-          sudo tar --numeric-owner -xf rootfs.tar -C rootfs
-
-          sudo rm -f rootfs/.dockerenv rootfs/etc/resolv.conf rootfs/etc/hosts rootfs/etc/hostname
-          sudo touch rootfs/etc/resolv.conf rootfs/etc/hostname
-          printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost\n' | sudo tee rootfs/etc/hosts >/dev/null
-
-          sudo tar --numeric-owner -C rootfs -cpf - . | zstd -19 -T0 -o "${ARCHIVE}"
-          sha256sum "${ARCHIVE}" > SHA256SUMS
-
-          # Sanity-check packed archive
-          contents=$(tar --zstd -tf "${ARCHIVE}")
-          echo "${contents}" | grep -q "^\./etc/inittab$"
-          echo "${contents}" | grep -q "^\./etc/runlevels/default/sshd$"
-          if echo "${contents}" | grep -qE "(\.dockerenv|ssh_host_)"; then
-            echo "Unexpected .dockerenv or ssh_host_ file in archive" >&2
-            exit 1
-          fi
+      - name: Build and validate Alpine LXC template
+        id: build
+        uses: ./.github/actions/build-alpine-lxc
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ALPINE_VERSION="${{ steps.meta.outputs.alpine_version }}"
-          ARCHIVE="${{ steps.meta.outputs.archive }}"
+          ALPINE_VERSION="${{ steps.build.outputs.alpine_version }}"
+          ARCHIVE="${{ steps.build.outputs.archive }}"
           TAG="alpine-${ALPINE_VERSION}-$(date -u +%Y%m%d)"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             TAG="${TAG}-${GITHUB_SHA::7}"
